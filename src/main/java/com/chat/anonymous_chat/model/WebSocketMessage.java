@@ -1,0 +1,14 @@
+package com.chat.anonymous_chat.model;
+
+import lombok.AllArgsConstructor;
+import lombok.Data;
+import lombok.NoArgsConstructor;
+
+@Data
+@NoArgsConstructor
+@AllArgsConstructor
+public class WebSocketMessage {
+    private String type;
+    private String data;
+    private String sender;
+}

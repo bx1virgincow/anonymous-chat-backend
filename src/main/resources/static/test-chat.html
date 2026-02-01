@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Anonymous Chat Test</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/sockjs-client/1.6.1/sockjs.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/stomp.js/2.3.3/stomp.min.js"></script>
+</head>
+<body>
+<h1>Anonymous Chat Test</h1>
+
+<div>
+    <h2>Your Info</h2>
+    <div id="userInfo">Not connected</div>
+    <button onclick="getUserInfo()">Get User Info</button>
+</div>
+
+<div>
+    <h2>Start Chat</h2>
+    <div>Your shareable: <span id="myShareable">Loading...</span></div>
+    <input type="text" id="targetCode" placeholder="Enter FULL shareable (e.g., SilentPanda#7X9B2)">
+    <button onclick="startChat()">Start Chat</button>
+    <div id="chatStatus"></div>
+</div>
+
+<div>
+    <h2>Send Message</h2>
+    <input type="text" id="messageInput" placeholder="Type your message">
+    <input type="text" id="receiverId" placeholder="Receiver User ID">
+    <button onclick="sendMessage()">Send</button>
+    <div id="messages"></div>
+</div>
+
+<script>
+    let stompClient = null;
+    let userId = null;
+    let myShareable = null;
+    let currentChat = null;
+
+    function connect() {
+        const socket = new SockJS('/ws');
+        stompClient = Stomp.over(socket);
+
+        stompClient.connect({}, function(frame) {
+            console.log('Connected: ' + frame);
+
+            // Subscribe to user queue
+            stompClient.subscribe('/user/queue/messages', function(message) {
+                showMessage(JSON.parse(message.body));
+            });
+
+            stompClient.subscribe('/user/queue/chats', function(message) {
+                handleChatNotification(JSON.parse(message.body));
+            });
+
+            stompClient.subscribe('/user/queue/info', function(message) {
+                handleUserInfo(JSON.parse(message.body));
+            });
+
+            // Get user info after connection
+            getUserInfo();
+        });
+    }
+
+    function getUserInfo() {
+        stompClient.send("/app/user.info", {});
+    }
+
+    function handleUserInfo(data) {
+        userId = data.userId;
+        myShareable = data.fullShareable;
+        document.getElementById('userInfo').innerHTML =
+            `User ID: ${data.userId}<br>
+             Display Name: ${data.displayName}<br>
+             Share Code: ${data.shareCode}<br>
+             Full Shareable: <strong>${data.fullShareable}</strong>`;
+        document.getElementById('myShareable').innerText = data.fullShareable;
+    }
+
+    function startChat() {
+        const targetShareable = document.getElementById('targetCode').value;
+        if (!targetShareable.includes('#')) {
+            alert('Please enter full shareable format: DisplayName#Code');
+            return;
+        }
+
+        stompClient.send("/app/chat.start", {}, JSON.stringify({
+            targetShareCode: targetShareable
+        }));
+
+        document.getElementById('chatStatus').innerHTML =
+            `Attempting to start chat with ${targetShareable}...`;
+    }
+
+    function handleChatNotification(data) {
+        console.log('Chat notification:', data);
+
+        if (data.type === 'CHAT_STARTED') {
+            currentChat = {
+                chatId: data.chatId,
+                otherUserId: data.withUserId,
+                otherUserName: data.withUserName
+            };
+
+            document.getElementById('chatStatus').innerHTML =
+                `✅ Chat started with ${data.withUserName}<br>
+                 Chat ID: ${data.chatId}<br>
+                 Other User ID: ${data.withUserId}`;
+
+            // Pre-fill receiver ID for sending messages
+            document.getElementById('receiverId').value = data.withUserId;
+
+        } else if (data.type === 'CHAT_REQUEST') {
+            if (confirm(`${data.fromUserName} wants to chat. Accept?`)) {
+                currentChat = {
+                    chatId: data.chatId,
+                    otherUserId: data.fromUserId,
+                    otherUserName: data.fromUserName
+                };
+
+                document.getElementById('chatStatus').innerHTML =
+                    `✅ Chat accepted with ${data.fromUserName}<br>
+                     Chat ID: ${data.chatId}`;
+
+                document.getElementById('receiverId').value = data.fromUserId;
+            }
+        } else if (data.type === 'ERROR') {
+            document.getElementById('chatStatus').innerHTML =
+                `❌ Error: ${data.message}`;
+        }
+    }
+
+    function sendMessage() {
+        if (!currentChat) {
+            alert('Start a chat first!');
+            return;
+        }
+
+        const message = document.getElementById('messageInput').value;
+        const receiverId = document.getElementById('receiverId').value;
+
+        if (!message.trim()) {
+            alert('Please enter a message');
+            return;
+        }
+
+        if (!receiverId) {
+            alert('Please enter receiver ID');
+            return;
+        }
+
+        stompClient.send("/app/chat.send", {}, JSON.stringify({
+            type: 'MESSAGE',
+            receiverId: receiverId,
+            content: message
+        }));
+
+        // Show our own message in the chat
+        const messagesDiv = document.getElementById('messages');
+        messagesDiv.innerHTML += `<div><strong>You:</strong> ${message}</div>`;
+
+        document.getElementById('messageInput').value = '';
+    }
+
+    function showMessage(data) {
+        console.log('Received message:', data);
+        const messagesDiv = document.getElementById('messages');
+
+        if (data.type === 'MESSAGE') {
+            messagesDiv.innerHTML += `<div><strong>${data.senderName}:</strong> ${data.content}</div>`;
+        } else if (data.type === 'MESSAGE_SENT') {
+            messagesDiv.innerHTML += `<div><em>✓ Message sent at ${data.timestamp}</em></div>`;
+        } else if (data.type === 'ERROR') {
+            alert(`Error: ${data.message}`);
+        }
+    }
+
+    // Connect on page load
+    window.onload = connect;
+</script>
+</body>
+</html>
