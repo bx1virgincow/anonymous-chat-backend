@@ -5,11 +5,9 @@ import com.chat.anonymous_chat.model.entity.UserSession;
 import com.chat.anonymous_chat.repository.UserSessionRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.LocalDateTime;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -17,214 +15,159 @@ import java.util.concurrent.ConcurrentHashMap;
 @RequiredArgsConstructor
 @Slf4j
 public class UserSessionService {
+
     private final UserSessionRepository userSessionRepository;
 
-    // in-memory cache for quick lookup
-    private final Map<String, String> userIdToSessionId = new ConcurrentHashMap<>();
-    private final Map<String, String> sessionIdToUserId = new ConcurrentHashMap<>();
+    // In-memory mapping: websocketSessionId -> userId
+    private final Map<String, String> sessionToUserMap = new ConcurrentHashMap<>();
 
-    // adjective and noun list for generating funny display names
-    private static final List<String> ADJECTIVES = Arrays.asList(
-            "Silent", "Mystery", "Happy", "Sleepy", "Clever", "Swift", "Brave",
-            "Calm", "Eager", "Gentle", "Jolly", "Kind", "Lively", "Proud", "Witty"
-    );
+    // In-memory mapping: userId -> websocketSessionId
+    private final Map<String, String> userToSessionMap = new ConcurrentHashMap<>();
 
-    private static final List<String> NOUNS = Arrays.asList(
-            "Panda", "Fox", "Tiger", "Bear", "Wolf", "Eagle", "Owl",
-            "Dolphin", "Phoenix", "Dragon", "Lion", "Falcon", "Raven",
-            "Hawk"
-    );
-
-    private static final String SHARE_CODE_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ23456789";
-    private static final int SHARE_CODE_LENGTH = 5;
-
-
-    // create new anonymous
+    /**
+     * Create a new anonymous user (called from REST API)
+     */
     @Transactional
-    public UserIdentityDTO createAnonymousUser(){
-        String userId = generateUserId();
+    public UserIdentityDTO createAnonymousUser() {
+        String userId = "user_" + UUID.randomUUID().toString().substring(0, 8);
         String displayName = generateDisplayName();
-        String shareCode = generateUniqueShareCode();
+        String shareCode = generateShareCode();
+        String fullShareable = displayName + "#" + shareCode;
+
+        // Check if shareCode already exists (unlikely but possible)
+        while (userSessionRepository.findByShareCode(shareCode).isPresent()) {
+            shareCode = generateShareCode();
+            fullShareable = displayName + "#" + shareCode;
+        }
 
         UserSession userSession = new UserSession();
         userSession.setUserId(userId);
         userSession.setDisplayName(displayName);
         userSession.setShareCode(shareCode);
-        userSession.setOnline(false);
-        userSession.setCreatedAt(LocalDateTime.now());
-        userSession.setLastSeenAt(LocalDateTime.now());
+        userSession.setFullShareable(fullShareable);
+        userSession.setOnline(false); // Not online yet, just registered
 
         userSessionRepository.save(userSession);
-        log.info("Created new anonymouse user: {} ({})", displayName, userId);
+
+        log.info("Created new user: {} ({})", displayName, userId);
+
+        return new UserIdentityDTO(userId, displayName, shareCode, fullShareable, true);
+    }
+
+    /**
+     * Connect user to WebSocket (called when WebSocket connects)
+     */
+    @Transactional
+    public UserIdentityDTO connectUser(String websocketSessionId, String userId) {
+        log.info("Connecting user: userId={}, websocketSessionId={}", userId, websocketSessionId);
+
+        // Find user in database
+        Optional<UserSession> userOpt = userSessionRepository.findByUserId(userId);
+
+        if (userOpt.isEmpty()) {
+            log.error("User not found: {}", userId);
+            throw new IllegalArgumentException("User not found: " + userId);
+        }
+
+        UserSession user = userOpt.get();
+
+        // Update user status
+        user.setWebsocketSessionId(websocketSessionId);
+        user.setOnline(true);
+        userSessionRepository.save(user);
+
+        // Update in-memory mappings
+        sessionToUserMap.put(websocketSessionId, userId);
+        userToSessionMap.put(userId, websocketSessionId);
+
+        log.info("User connected: {} ({}), session: {}", user.getDisplayName(), userId, websocketSessionId);
 
         return new UserIdentityDTO(
-                userId, displayName, shareCode, userSession.getFullShareable(), true
+                user.getUserId(),
+                user.getDisplayName(),
+                user.getShareCode(),
+                user.getFullShareable(),
+                false
         );
     }
 
-    // get or create user session by websocket session id
+    /**
+     * Disconnect user from WebSocket
+     */
     @Transactional
-    public UserIdentityDTO getOrCreateUserSession(String websocketSessionId){
-        // check if id exists
-        String existingUserId = sessionIdToUserId.get(websocketSessionId);
-        if(existingUserId != null){
-            Optional<UserSession> existingUser = userSessionRepository.findByUserId(existingUserId);
+    public void disconnectUser(String websocketSessionId) {
+        String userId = sessionToUserMap.remove(websocketSessionId);
 
-            if(existingUser.isPresent()){
-                UserSession user = existingUser.get();
-                user.setOnline(true);
-                user.setWebsocketSessionId(websocketSessionId);
+        if (userId != null) {
+            userToSessionMap.remove(userId);
+
+            // Update database
+            userSessionRepository.findByUserId(userId).ifPresent(user -> {
+                user.setOnline(false);
+                user.setWebsocketSessionId(null);
                 userSessionRepository.save(user);
-
-                log.info("Reconnected existing user: {} ({})", user.getDisplayName(), user.getUserId());
-
-                return new UserIdentityDTO(
-                        user.getUserId(),
-                        user.getDisplayName(),
-                        user.getShareCode(),
-                        user.getFullShareable(),
-                        false
-                );
-            }
-        }
-
-        // create new user
-        UserIdentityDTO newUser = createAnonymousUser();
-        String userId = newUser.getUserId();
-
-        // update maps
-        userIdToSessionId.put(userId, websocketSessionId);
-        userIdToSessionId.put(websocketSessionId, userId);
-
-        // update user session with websocket session id
-        Optional<UserSession> userSessionOpt = userSessionRepository.findByUserId(userId);
-        if(userSessionOpt.isPresent()){
-            UserSession userSession = userSessionOpt.get();
-            userSession.setWebsocketSessionId(websocketSessionId);
-            userSession.setOnline(true);
-            userSessionRepository.save(userSession);
-        }
-        return newUser;
-    }
-
-    // find user by full shareable string
-    @Transactional(readOnly = true)
-    public Optional<UserSession> findUserByShareable(String shareable){
-        if(shareable == null || !shareable.contains("#")){
-            return Optional.empty();
-        }
-        String[] parts = shareable.split("#");
-        if(parts.length != 2){
-            return Optional.empty();
-        }
-        String displayName = parts[0];
-        String shareCode = parts[1];
-
-        return userSessionRepository.findByDisplayNameAndShareCode(displayName, shareCode);
-    }
-
-    // find user by share code only
-    @Transactional(readOnly = true)
-    public Optional<UserSession> findUserByShareCode(String shareCode){
-        return userSessionRepository.findByShareCode(shareCode);
-    }
-
-    // update user's online status
-    @Transactional
-    public void updateOnlineStatus(String userId, boolean isOnline){
-        Optional<UserSession> userOpt = userSessionRepository.findByUserId(userId);
-
-        if(userOpt.isPresent()){
-            UserSession user = userOpt.get();
-            user.setOnline(isOnline);
-            user.setLastSeenAt(LocalDateTime.now());
-            userSessionRepository.save(user);
-
-            log.info("Updated online status for user {}: {}", userId, isOnline);
+                log.info("User disconnected: {} ({})", user.getDisplayName(), userId);
+            });
         }
     }
 
-    // In UserSessionService.java, add this method:
+    /**
+     * Get userId from websocket session
+     */
     public String getUserIdBySessionId(String websocketSessionId) {
-        return sessionIdToUserId.get(websocketSessionId);
+        return sessionToUserMap.get(websocketSessionId);
     }
 
-    // get websocket session id for a user
-    public String getWebSocketSessionId(String userId){
-        return userIdToSessionId.get(userId);
+    /**
+     * Get websocket session from userId
+     */
+    public String getSessionIdByUserId(String userId) {
+        return userToSessionMap.get(userId);
     }
 
-    // register websocket session
-    public void registerSession(String websocketSessionId, String userId){
-        userIdToSessionId.put(userId, websocketSessionId);
-        sessionIdToUserId.put(websocketSessionId, userId);
-
-        updateOnlineStatus(userId, true);
-        log.info("Registered session {} for user {}", websocketSessionId, userId);
+    /**
+     * Check if user is online
+     */
+    public boolean isUserOnline(String userId) {
+        return userToSessionMap.containsKey(userId);
     }
 
-    // remove websocket session
-    @Transactional
-    public void removeSession(String websocketSessionId){
-        String userId = sessionIdToUserId.remove(websocketSessionId);
-        if(userId != null){
-            userIdToSessionId.remove(userId);
-            updateOnlineStatus(userId, false);
-            log.info("Removed session {} for user {}", websocketSessionId, userId);
-        }
+    /**
+     * Find user by userId
+     */
+    public Optional<UserSession> findByUserId(String userId) {
+        return userSessionRepository.findByUserId(userId);
     }
 
-    // check if a user is online
-    public boolean isUserOnline(String userId){
-        String sessionId = userIdToSessionId.get(userId);
-        return sessionId != null;
+    /**
+     * Find user by shareable code
+     */
+    public Optional<UserSession> findByShareable(String shareable) {
+        return userSessionRepository.findByFullShareable(shareable);
     }
 
-    // get all online users
-    public List<UserSession> getOnlineUsers(){
-        return userSessionRepository.findByIsOnlineTrue();
-    }
-
-    // clean up old sessions (run periodically)
-    @Scheduled(fixedRate = 300000)
-    @Transactional
-    public void cleanupOldSessions(){
-        LocalDateTime cutOffTime = LocalDateTime.now().minusHours(24);
-        userSessionRepository.deleteOldSessions(cutOffTime);
-        log.info("Cleaned up old user sessions");
-    }
-
-    // Private helper methods
-
-    private String generateUserId() {
-        return "user_" + UUID.randomUUID().toString().substring(0, 8);
-    }
-
+    // Helper methods for generating random names
     private String generateDisplayName() {
+        String[] adjectives = {"Silent", "Mystery", "Happy", "Sleepy", "Clever", "Swift", "Brave"};
+        String[] nouns = {"Panda", "Fox", "Tiger", "Bear", "Wolf", "Eagle", "Dragon"};
         Random random = new Random();
-        String adjective = ADJECTIVES.get(random.nextInt(ADJECTIVES.size()));
-        String noun = NOUNS.get(random.nextInt(NOUNS.size()));
+
+        String adjective = adjectives[random.nextInt(adjectives.length)];
+        String noun = nouns[random.nextInt(nouns.length)];
         int number = random.nextInt(100);
+
         return adjective + noun + number;
     }
 
-    private String generateUniqueShareCode() {
+    private String generateShareCode() {
+        String chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ23456789";
+        StringBuilder code = new StringBuilder();
         Random random = new Random();
-        String shareCode;
-        boolean isUnique;
 
-        // Generate until we get a unique share code
-        do {
-            StringBuilder sb = new StringBuilder();
-            for (int i = 0; i < SHARE_CODE_LENGTH; i++) {
-                sb.append(SHARE_CODE_CHARS.charAt(random.nextInt(
-                        SHARE_CODE_CHARS.length())));
-            }
-            shareCode = sb.toString();
-            isUnique = userSessionRepository.findByShareCode(shareCode).isEmpty();
-        } while (!isUnique);
+        for (int i = 0; i < 5; i++) {
+            code.append(chars.charAt(random.nextInt(chars.length())));
+        }
 
-        return shareCode;
+        return code.toString();
     }
-
 }

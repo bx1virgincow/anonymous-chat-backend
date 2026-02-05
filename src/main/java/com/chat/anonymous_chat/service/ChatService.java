@@ -1,6 +1,5 @@
 package com.chat.anonymous_chat.service;
 
-
 import com.chat.anonymous_chat.model.ChatMessageDTO;
 import com.chat.anonymous_chat.model.entity.Message;
 import com.chat.anonymous_chat.model.entity.UserSession;
@@ -27,24 +26,24 @@ public class ChatService {
     private final UserSessionService userSessionService;
     private final SimpMessagingTemplate messagingTemplate;
 
-    /**
-     * Process incoming message
-     */
     @Transactional
     public Map<String, Object> processMessage(String senderId, ChatMessageDTO chatMessage) {
         String receiverId = chatMessage.getReceiverId();
         String content = chatMessage.getContent();
 
-        // Validate sender and receiver
-        if (!userSessionService.isUserOnline(senderId)) {
-            return createErrorResponse("Sender is not online");
+        log.info("processMessage: from={}, to={}", senderId, receiverId);
+
+        // Validate users exist
+        if (userSessionService.findByUserId(senderId).isEmpty()) {
+            return createErrorResponse("Sender not found");
         }
 
-        if (!userSessionService.isUserOnline(receiverId)) {
-            return createErrorResponse("Receiver is not online");
+        Optional<UserSession> receiverOpt = userSessionService.findByUserId(receiverId);
+        if (receiverOpt.isEmpty()) {
+            return createErrorResponse("Receiver not found");
         }
 
-        // Generate chat ID (sorted to ensure consistency)
+        // Generate chat ID
         String chatId = generateChatId(senderId, receiverId);
 
         // Create and save message
@@ -53,59 +52,59 @@ public class ChatService {
         message.setReceiverId(receiverId);
         message.setContent(content);
         message.setChatId(chatId);
-        message.setExpiresAt(LocalDateTime.now().plusMinutes(1));
+        message.setExpiresAt(LocalDateTime.now().plusSeconds(60));
         message.setDelivered(true);
 
         Message savedMessage = messageRepository.save(message);
 
         // Get sender info
-        Optional<UserSession> senderOpt = userSessionService.findUserByShareCode(
-                userSessionService.getOrCreateUserSession(
-                        userSessionService.getWebSocketSessionId(senderId)
-                ).getShareCode()
-        );
-
+        Optional<UserSession> senderOpt = userSessionService.findByUserId(senderId);
         String senderName = senderOpt.map(UserSession::getDisplayName).orElse("Unknown");
 
-        // Prepare message for receiver
-        Map<String, Object> messageForReceiver = new HashMap<>();
-        messageForReceiver.put("type", "MESSAGE");
-        messageForReceiver.put("messageId", savedMessage.getId().toString());
-        messageForReceiver.put("senderId", senderId);
-        messageForReceiver.put("senderName", senderName);
-        messageForReceiver.put("content", content);
-        messageForReceiver.put("chatId", chatId);
-        messageForReceiver.put("timestamp", LocalDateTime.now().toString());
-        messageForReceiver.put("expiresIn", 60L); // 60 seconds
+        // Send to receiver if online
+        if (userSessionService.isUserOnline(receiverId)) {
+            String receiverSessionId = userSessionService.getSessionIdByUserId(receiverId);
 
-        // Send to receiver
-        String receiverSessionId = userSessionService.getWebSocketSessionId(receiverId);
-        if (receiverSessionId != null) {
-            messagingTemplate.convertAndSendToUser(
-                    receiverSessionId,
-                    "/queue/messages",
-                    messageForReceiver
-            );
-            log.info("Message sent from {} to {}", senderId, receiverId);
+            if (receiverSessionId != null) {
+                Map<String, Object> messageForReceiver = new HashMap<>();
+                messageForReceiver.put("type", "MESSAGE");
+                messageForReceiver.put("messageId", savedMessage.getId().toString());
+                messageForReceiver.put("senderId", senderId);
+                messageForReceiver.put("senderName", senderName);
+                messageForReceiver.put("receiverId", receiverId);
+                messageForReceiver.put("content", content);
+                messageForReceiver.put("chatId", chatId);
+                messageForReceiver.put("timestamp", LocalDateTime.now().toString());
+                messageForReceiver.put("expiresIn", 60L);
+
+                messagingTemplate.convertAndSendToUser(
+                        receiverSessionId,
+                        "/queue/messages",
+                        messageForReceiver
+                );
+
+                log.info("Message sent to receiver: {}", receiverId);
+            }
+        } else {
+            log.warn("Receiver offline: {}", receiverId);
         }
 
-        // Prepare response for sender
+        // Response for sender
         Map<String, Object> response = new HashMap<>();
         response.put("type", "MESSAGE_SENT");
         response.put("messageId", savedMessage.getId().toString());
         response.put("timestamp", LocalDateTime.now().toString());
-        response.put("delivered", true);
+        response.put("delivered", userSessionService.isUserOnline(receiverId));
 
         return response;
     }
 
-    /**
-     * Start a new chat with another user
-     */
     @Transactional
     public Map<String, Object> startChat(String userId, String targetShareable) {
+        log.info("startChat: user={}, target={}", userId, targetShareable);
+
         // Find target user
-        Optional<UserSession> targetUserOpt = userSessionService.findUserByShareable(targetShareable);
+        Optional<UserSession> targetUserOpt = userSessionService.findByShareable(targetShareable);
 
         if (targetUserOpt.isEmpty()) {
             return createErrorResponse("User not found: " + targetShareable);
@@ -119,11 +118,7 @@ public class ChatService {
         }
 
         // Get current user info
-        Optional<UserSession> currentUserOpt = userSessionService.findUserByShareCode(
-                userSessionService.getOrCreateUserSession(
-                        userSessionService.getWebSocketSessionId(userId)
-                ).getShareCode()
-        );
+        Optional<UserSession> currentUserOpt = userSessionService.findByUserId(userId);
 
         if (currentUserOpt.isEmpty()) {
             return createErrorResponse("Your user session is invalid");
@@ -134,18 +129,18 @@ public class ChatService {
         // Generate chat ID
         String chatId = generateChatId(userId, targetUser.getUserId());
 
-        // Notify both users
-        Map<String, Object> notificationToTarget = new HashMap<>();
-        notificationToTarget.put("type", "CHAT_REQUEST");
-        notificationToTarget.put("chatId", chatId);
-        notificationToTarget.put("fromUserId", userId);
-        notificationToTarget.put("fromUserName", currentUser.getDisplayName());
-        notificationToTarget.put("fromShareable", currentUser.getFullShareable());
-        notificationToTarget.put("timestamp", LocalDateTime.now().toString());
+        // Notify target user
+        String targetSessionId = userSessionService.getSessionIdByUserId(targetUser.getUserId());
 
-        // Send notification to target user
-        String targetSessionId = userSessionService.getWebSocketSessionId(targetUser.getUserId());
         if (targetSessionId != null) {
+            Map<String, Object> notificationToTarget = new HashMap<>();
+            notificationToTarget.put("type", "CHAT_REQUEST");
+            notificationToTarget.put("chatId", chatId);
+            notificationToTarget.put("fromUserId", userId);
+            notificationToTarget.put("fromUserName", currentUser.getDisplayName());
+            notificationToTarget.put("fromShareable", currentUser.getFullShareable());
+            notificationToTarget.put("timestamp", LocalDateTime.now().toString());
+
             messagingTemplate.convertAndSendToUser(
                     targetSessionId,
                     "/queue/chats",
@@ -153,7 +148,7 @@ public class ChatService {
             );
         }
 
-        // Prepare response for current user
+        // Response for current user
         Map<String, Object> response = new HashMap<>();
         response.put("type", "CHAT_STARTED");
         response.put("chatId", chatId);
@@ -162,17 +157,12 @@ public class ChatService {
         response.put("withShareable", targetUser.getFullShareable());
         response.put("timestamp", LocalDateTime.now().toString());
 
-        log.info("Chat started between {} and {}",
-                currentUser.getDisplayName(), targetUser.getDisplayName());
+        log.info("Chat started: {} <-> {}", currentUser.getDisplayName(), targetUser.getDisplayName());
 
         return response;
     }
 
-    /**
-     * Send typing indicator
-     */
     public void sendTypingIndicator(String userId, String chatId, boolean isTyping) {
-        // Extract other user's ID from chatId
         String otherUserId = extractOtherUserId(chatId, userId);
 
         if (otherUserId == null) {
@@ -180,25 +170,24 @@ public class ChatService {
             return;
         }
 
-        // Send typing indicator to other user
-        String otherUserSessionId = userSessionService.getWebSocketSessionId(otherUserId);
-        if (otherUserSessionId != null) {
-            Map<String, Object> typingMessage = new HashMap<>();
-            typingMessage.put("type", "TYPING");
-            typingMessage.put("chatId", chatId);
-            typingMessage.put("isTyping", isTyping);
+        if (userSessionService.isUserOnline(otherUserId)) {
+            String otherUserSessionId = userSessionService.getSessionIdByUserId(otherUserId);
 
-            messagingTemplate.convertAndSendToUser(
-                    otherUserSessionId,
-                    "/queue/typing",
-                    typingMessage
-            );
+            if (otherUserSessionId != null) {
+                Map<String, Object> typingMessage = new HashMap<>();
+                typingMessage.put("type", "TYPING");
+                typingMessage.put("chatId", chatId);
+                typingMessage.put("isTyping", isTyping);
+
+                messagingTemplate.convertAndSendToUser(
+                        otherUserSessionId,
+                        "/queue/typing",
+                        typingMessage
+                );
+            }
         }
     }
 
-    /**
-     * Send read receipt
-     */
     @Transactional
     public void sendReadReceipt(String userId, String messageId) {
         try {
@@ -208,23 +197,23 @@ public class ChatService {
             if (messageOpt.isPresent()) {
                 Message message = messageOpt.get();
 
-                // Verify this user is the receiver
                 if (message.getReceiverId().equals(userId)) {
-//                    message.setRead(true);
                     messageRepository.save(message);
 
-                    // Notify sender that message was read
-                    String senderSessionId = userSessionService.getWebSocketSessionId(message.getSenderId());
-                    if (senderSessionId != null) {
-                        Map<String, Object> readReceipt = new HashMap<>();
-                        readReceipt.put("type", "READ_RECEIPT");
-                        readReceipt.put("messageId", messageId);
+                    if (userSessionService.isUserOnline(message.getSenderId())) {
+                        String senderSessionId = userSessionService.getSessionIdByUserId(message.getSenderId());
 
-                        messagingTemplate.convertAndSendToUser(
-                                senderSessionId,
-                                "/queue/receipts",
-                                readReceipt
-                        );
+                        if (senderSessionId != null) {
+                            Map<String, Object> readReceipt = new HashMap<>();
+                            readReceipt.put("type", "READ_RECEIPT");
+                            readReceipt.put("messageId", messageId);
+
+                            messagingTemplate.convertAndSendToUser(
+                                    senderSessionId,
+                                    "/queue/receipts",
+                                    readReceipt
+                            );
+                        }
                     }
                 }
             }
@@ -233,18 +222,13 @@ public class ChatService {
         }
     }
 
-    /**
-     * Clean up expired messages (runs every minute)
-     */
-    @Scheduled(fixedRate = 60000) // Every minute
+    @Scheduled(fixedRate = 60000)
     @Transactional
     public void cleanupExpiredMessages() {
         LocalDateTime now = LocalDateTime.now();
         messageRepository.deleteExpiredMessages(now);
         log.debug("Cleaned up expired messages");
     }
-
-    // Helper methods
 
     private Map<String, Object> createErrorResponse(String error) {
         Map<String, Object> response = new HashMap<>();
@@ -255,7 +239,6 @@ public class ChatService {
     }
 
     private String generateChatId(String user1, String user2) {
-        // Sort IDs to ensure consistent chat ID regardless of who initiates
         if (user1.compareTo(user2) < 0) {
             return user1 + "_" + user2;
         } else {

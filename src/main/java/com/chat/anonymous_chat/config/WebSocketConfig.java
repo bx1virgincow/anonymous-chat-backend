@@ -1,5 +1,6 @@
 package com.chat.anonymous_chat.config;
 
+import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.messaging.simp.config.MessageBrokerRegistry;
 import org.springframework.web.socket.config.annotation.EnableWebSocketMessageBroker;
@@ -8,29 +9,27 @@ import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerCo
 
 @Configuration
 @EnableWebSocketMessageBroker
+@RequiredArgsConstructor
 public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
+    private final WebSocketHandshakeInterceptor handshakeInterceptor;
+
     @Override
-    public  void configureMessageBroker(MessageBrokerRegistry config){
-        // enable a simple in-memory message broker
+    public void configureMessageBroker(MessageBrokerRegistry config) {
+        // Enable simple broker for /topic and /queue
         config.enableSimpleBroker("/topic", "/queue");
 
-        // set application destination prefix
+        // Set application destination prefix
         config.setApplicationDestinationPrefixes("/app");
 
-        // configure user destination prefix for private messages
+        // Set user destination prefix
         config.setUserDestinationPrefix("/user");
     }
 
     @Override
-    public  void registerStompEndpoints(StompEndpointRegistry registry){
-        // register websocket endpoint
+    public void registerStompEndpoints(StompEndpointRegistry registry) {
         registry.addEndpoint("/ws")
-                .setAllowedOriginPatterns("*") // in prod, specify frontend domain
-                .withSockJS(); // fallback for browsers that don't support web socket
-
-        // register websocket for native websocket clients
-        registry.addEndpoint("/ws").setAllowedOriginPatterns("*");
+                .setAllowedOriginPatterns("*")
+                .addInterceptors(handshakeInterceptor); // Add the interceptor here
     }
-
 }

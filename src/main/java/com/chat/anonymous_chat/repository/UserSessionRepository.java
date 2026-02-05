@@ -18,7 +18,7 @@ public interface UserSessionRepository extends JpaRepository<UserSession, UUID> 
 
     Optional<UserSession> findByWebsocketSessionId(String websocketSessionId);
 
-    List<UserSession> findByIsOnlineTrue();
+    Optional<UserSession> findByFullShareable(String shareable);
 
     List<UserSession> findByDisplayNameContainingIgnoreCase(String displayName);
 

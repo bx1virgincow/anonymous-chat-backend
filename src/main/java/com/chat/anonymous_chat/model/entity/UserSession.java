@@ -27,7 +27,10 @@ public class UserSession {
     @Column(nullable = false, unique = true)
     private String shareCode;
 
-    @Column
+    @Column(unique = true, nullable = false)
+    private String fullShareable;
+
+    @Column(name = "websocket_session_id")
     private String websocketSessionId;
 
     @Column(nullable = false)
@@ -54,7 +57,4 @@ public class UserSession {
     public String getFullShareable(){
         return displayName + "#" + shareCode;
     }
-
-
-
 }

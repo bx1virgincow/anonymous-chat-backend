@@ -1,51 +1,212 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
-    <title>Anonymous Chat Test</title>
+    <title>Anonymous Chat - Single User</title>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/sockjs-client/1.6.1/sockjs.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/stomp.js/2.3.3/stomp.min.js"></script>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 600px;
+            margin: 50px auto;
+            padding: 20px;
+            background-color: #f5f5f5;
+        }
+        .container {
+            background-color: white;
+            border-radius: 10px;
+            padding: 30px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        h1 {
+            color: #333;
+            text-align: center;
+        }
+        .section {
+            margin: 20px 0;
+            padding: 15px;
+            border-radius: 5px;
+            background-color: #f9f9f9;
+        }
+        .section h2 {
+            margin-top: 0;
+            color: #555;
+            font-size: 1.2em;
+        }
+        .user-info {
+            background-color: #e3f2fd;
+            padding: 15px;
+            border-radius: 5px;
+            margin: 10px 0;
+        }
+        .shareable {
+            font-size: 1.3em;
+            font-weight: bold;
+            color: #1976d2;
+            padding: 10px;
+            background-color: white;
+            border-radius: 5px;
+            text-align: center;
+            margin: 10px 0;
+            border: 2px dashed #1976d2;
+        }
+        input[type="text"] {
+            width: 100%;
+            padding: 10px;
+            margin: 8px 0;
+            border: 1px solid #ddd;
+            border-radius: 5px;
+            box-sizing: border-box;
+            font-size: 14px;
+        }
+        button {
+            width: 100%;
+            padding: 12px;
+            margin: 8px 0;
+            background-color: #4CAF50;
+            color: white;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 16px;
+            font-weight: bold;
+        }
+        button:hover {
+            background-color: #45a049;
+        }
+        button:disabled {
+            background-color: #cccccc;
+            cursor: not-allowed;
+        }
+        .status {
+            padding: 10px;
+            margin: 10px 0;
+            border-radius: 5px;
+            font-size: 14px;
+        }
+        .status.success {
+            background-color: #d4edda;
+            color: #155724;
+            border: 1px solid #c3e6cb;
+        }
+        .status.error {
+            background-color: #f8d7da;
+            color: #721c24;
+            border: 1px solid #f5c6cb;
+        }
+        .status.info {
+            background-color: #d1ecf1;
+            color: #0c5460;
+            border: 1px solid #bee5eb;
+        }
+        .messages {
+            max-height: 400px;
+            overflow-y: auto;
+            background-color: white;
+            padding: 15px;
+            border-radius: 5px;
+            border: 1px solid #ddd;
+            margin-top: 10px;
+        }
+        .message {
+            margin: 8px 0;
+            padding: 8px;
+            border-radius: 5px;
+        }
+        .message.sent {
+            background-color: #e3f2fd;
+            text-align: right;
+        }
+        .message.received {
+            background-color: #f3e5f5;
+        }
+        .message.system {
+            background-color: #fff3cd;
+            text-align: center;
+            font-style: italic;
+        }
+        .message.status {
+            color: #666;
+            font-size: 0.9em;
+            text-align: center;
+        }
+        .connection-status {
+            text-align: center;
+            padding: 10px;
+            border-radius: 5px;
+            margin-bottom: 20px;
+            font-weight: bold;
+        }
+        .connection-status.connected {
+            background-color: #d4edda;
+            color: #155724;
+        }
+        .connection-status.disconnected {
+            background-color: #f8d7da;
+            color: #721c24;
+        }
+    </style>
 </head>
 <body>
-<h1>Anonymous Chat Test</h1>
+<div class="container">
+    <h1>🔒 Anonymous Chat</h1>
 
-<div>
-    <h2>Your Info</h2>
-    <div id="userInfo">Not connected</div>
-    <button onclick="getUserInfo()">Get User Info</button>
-</div>
+    <div id="connectionStatus" class="connection-status disconnected">
+        ❌ Not Connected
+    </div>
 
-<div>
-    <h2>Start Chat</h2>
-    <div>Your shareable: <span id="myShareable">Loading...</span></div>
-    <input type="text" id="targetCode" placeholder="Enter FULL shareable (e.g., SilentPanda#7X9B2)">
-    <button onclick="startChat()">Start Chat</button>
-    <div id="chatStatus"></div>
-</div>
+    <div class="section">
+        <h2>📋 Your Info</h2>
+        <div id="userInfo" class="user-info">
+            Click "Connect" to get your anonymous identity...
+        </div>
+    </div>
 
-<div>
-    <h2>Send Message</h2>
-    <input type="text" id="messageInput" placeholder="Type your message">
-    <input type="text" id="receiverId" placeholder="Receiver User ID">
-    <button onclick="sendMessage()">Send</button>
-    <div id="messages"></div>
+    <div class="section">
+        <h2>💬 Start Chat</h2>
+        <p style="color: #666; font-size: 0.9em;">
+            Enter the other person's shareable code (format: Name#CODE)
+        </p>
+        <input type="text" id="targetShareable" placeholder="e.g., HappyPanda42#ABC12">
+        <button onclick="startChat()" id="startChatBtn" disabled>Start Chat</button>
+        <div id="chatStatus"></div>
+    </div>
+
+    <div class="section">
+        <h2>✉️ Messages</h2>
+        <input type="text" id="messageInput" placeholder="Type your message..." disabled>
+        <button onclick="sendMessage()" id="sendBtn" disabled>Send Message</button>
+        <div class="messages" id="messagesContainer">
+            No messages yet...
+        </div>
+    </div>
 </div>
 
 <script>
     let stompClient = null;
     let userId = null;
-    let myShareable = null;
     let currentChat = null;
+    let receiverId = null;
+
+    // Auto-connect on page load
+    window.onload = function() {
+        connect();
+    };
 
     function connect() {
         const socket = new SockJS('/ws');
         stompClient = Stomp.over(socket);
 
+        // Disable debug logs (optional)
+        stompClient.debug = null;
+
         stompClient.connect({}, function(frame) {
             console.log('Connected: ' + frame);
+            updateConnectionStatus(true);
 
-            // Subscribe to user queue
+            // Subscribe to queues
             stompClient.subscribe('/user/queue/messages', function(message) {
-                showMessage(JSON.parse(message.body));
+                handleMessage(JSON.parse(message.body));
             });
 
             stompClient.subscribe('/user/queue/chats', function(message) {
@@ -56,39 +217,62 @@
                 handleUserInfo(JSON.parse(message.body));
             });
 
-            // Get user info after connection
-            getUserInfo();
+            // Get user info
+            stompClient.send("/app/user.info", {});
+        }, function(error) {
+            console.error('Connection error:', error);
+            updateConnectionStatus(false);
+            setTimeout(connect, 5000); // Retry after 5 seconds
         });
     }
 
-    function getUserInfo() {
-        stompClient.send("/app/user.info", {});
+    function updateConnectionStatus(connected) {
+        const statusDiv = document.getElementById('connectionStatus');
+        if (connected) {
+            statusDiv.className = 'connection-status connected';
+            statusDiv.innerHTML = '✅ Connected';
+            document.getElementById('startChatBtn').disabled = false;
+        } else {
+            statusDiv.className = 'connection-status disconnected';
+            statusDiv.innerHTML = '❌ Not Connected';
+            document.getElementById('startChatBtn').disabled = true;
+            document.getElementById('messageInput').disabled = true;
+            document.getElementById('sendBtn').disabled = true;
+        }
     }
 
     function handleUserInfo(data) {
+        console.log('User info received:', data);
         userId = data.userId;
-        myShareable = data.fullShareable;
-        document.getElementById('userInfo').innerHTML =
-            `User ID: ${data.userId}<br>
-             Display Name: ${data.displayName}<br>
-             Share Code: ${data.shareCode}<br>
-             Full Shareable: <strong>${data.fullShareable}</strong>`;
-        document.getElementById('myShareable').innerText = data.fullShareable;
+
+        document.getElementById('userInfo').innerHTML = `
+            <strong>User ID:</strong> ${data.userId}<br>
+            <strong>Display Name:</strong> ${data.displayName}<br>
+            <div class="shareable">${data.fullShareable}</div>
+            <p style="text-align: center; color: #666; font-size: 0.9em; margin: 5px 0;">
+                👆 Share this code with others to start chatting
+            </p>
+        `;
     }
 
     function startChat() {
-        const targetShareable = document.getElementById('targetCode').value;
-        if (!targetShareable.includes('#')) {
-            alert('Please enter full shareable format: DisplayName#Code');
+        const target = document.getElementById('targetShareable').value.trim();
+
+        if (!target) {
+            showStatus('error', 'Please enter a shareable code');
+            return;
+        }
+
+        if (!target.includes('#')) {
+            showStatus('error', 'Invalid format. Use: DisplayName#CODE');
             return;
         }
 
         stompClient.send("/app/chat.start", {}, JSON.stringify({
-            targetShareCode: targetShareable
+            targetShareCode: target
         }));
 
-        document.getElementById('chatStatus').innerHTML =
-            `Attempting to start chat with ${targetShareable}...`;
+        showStatus('info', `Connecting to ${target}...`);
     }
 
     function handleChatNotification(data) {
@@ -100,51 +284,48 @@
                 otherUserId: data.withUserId,
                 otherUserName: data.withUserName
             };
+            receiverId = data.withUserId;
 
-            document.getElementById('chatStatus').innerHTML =
-                `✅ Chat started with ${data.withUserName}<br>
-                 Chat ID: ${data.chatId}<br>
-                 Other User ID: ${data.withUserId}`;
+            showStatus('success', `✅ Chat started with ${data.withUserName}`);
 
-            // Pre-fill receiver ID for sending messages
-            document.getElementById('receiverId').value = data.withUserId;
+            // Enable messaging
+            document.getElementById('messageInput').disabled = false;
+            document.getElementById('sendBtn').disabled = false;
+            document.getElementById('messageInput').focus();
+
+            addSystemMessage(`Connected with ${data.withUserName}`);
 
         } else if (data.type === 'CHAT_REQUEST') {
-            if (confirm(`${data.fromUserName} wants to chat. Accept?`)) {
-                currentChat = {
-                    chatId: data.chatId,
-                    otherUserId: data.fromUserId,
-                    otherUserName: data.fromUserName
-                };
+            currentChat = {
+                chatId: data.chatId,
+                otherUserId: data.fromUserId,
+                otherUserName: data.fromUserName
+            };
+            receiverId = data.fromUserId;
 
-                document.getElementById('chatStatus').innerHTML =
-                    `✅ Chat accepted with ${data.fromUserName}<br>
-                     Chat ID: ${data.chatId}`;
+            showStatus('success', `✅ ${data.fromUserName} wants to chat`);
 
-                document.getElementById('receiverId').value = data.fromUserId;
-            }
+            // Enable messaging
+            document.getElementById('messageInput').disabled = false;
+            document.getElementById('sendBtn').disabled = false;
+
+            addSystemMessage(`${data.fromUserName} started a chat with you`);
+
         } else if (data.type === 'ERROR') {
-            document.getElementById('chatStatus').innerHTML =
-                `❌ Error: ${data.message}`;
+            showStatus('error', `❌ ${data.message}`);
         }
     }
 
     function sendMessage() {
-        if (!currentChat) {
-            alert('Start a chat first!');
-            return;
-        }
+        const messageInput = document.getElementById('messageInput');
+        const message = messageInput.value.trim();
 
-        const message = document.getElementById('messageInput').value;
-        const receiverId = document.getElementById('receiverId').value;
-
-        if (!message.trim()) {
-            alert('Please enter a message');
+        if (!message) {
             return;
         }
 
         if (!receiverId) {
-            alert('Please enter receiver ID');
+            showStatus('error', 'Please start a chat first');
             return;
         }
 
@@ -154,28 +335,94 @@
             content: message
         }));
 
-        // Show our own message in the chat
-        const messagesDiv = document.getElementById('messages');
-        messagesDiv.innerHTML += `<div><strong>You:</strong> ${message}</div>`;
-
-        document.getElementById('messageInput').value = '';
+        addMessage(message, 'sent', 'You');
+        messageInput.value = '';
+        messageInput.focus();
     }
 
-    function showMessage(data) {
-        console.log('Received message:', data);
-        const messagesDiv = document.getElementById('messages');
+    function handleMessage(data) {
+        console.log('Message received:', data);
 
         if (data.type === 'MESSAGE') {
-            messagesDiv.innerHTML += `<div><strong>${data.senderName}:</strong> ${data.content}</div>`;
+            addMessage(data.content, 'received', data.senderName);
+
+            // Send read receipt
+            if (data.messageId) {
+                stompClient.send("/app/chat.read", {}, JSON.stringify({
+                    messageId: data.messageId
+                }));
+            }
         } else if (data.type === 'MESSAGE_SENT') {
-            messagesDiv.innerHTML += `<div><em>✓ Message sent at ${data.timestamp}</em></div>`;
+            console.log('Message delivered');
         } else if (data.type === 'ERROR') {
-            alert(`Error: ${data.message}`);
+            showStatus('error', data.message);
         }
     }
 
-    // Connect on page load
-    window.onload = connect;
+    function addMessage(text, type, sender) {
+        const container = document.getElementById('messagesContainer');
+
+        // Clear "no messages" text on first message
+        if (container.innerHTML.includes('No messages yet')) {
+            container.innerHTML = '';
+        }
+
+        const msgDiv = document.createElement('div');
+        msgDiv.className = `message ${type}`;
+
+        if (type === 'sent') {
+            msgDiv.innerHTML = `<strong>You:</strong> ${text}`;
+        } else if (type === 'received') {
+            msgDiv.innerHTML = `<strong>${sender}:</strong> ${text}`;
+        }
+
+        container.appendChild(msgDiv);
+        container.scrollTop = container.scrollHeight;
+    }
+
+    function addSystemMessage(text) {
+        const container = document.getElementById('messagesContainer');
+
+        if (container.innerHTML.includes('No messages yet')) {
+            container.innerHTML = '';
+        }
+
+        const msgDiv = document.createElement('div');
+        msgDiv.className = 'message system';
+        msgDiv.textContent = text;
+
+        container.appendChild(msgDiv);
+        container.scrollTop = container.scrollHeight;
+    }
+
+    function showStatus(type, message) {
+        const statusDiv = document.getElementById('chatStatus');
+        statusDiv.className = `status ${type}`;
+        statusDiv.textContent = message;
+
+        // Auto-clear success/info messages after 5 seconds
+        if (type !== 'error') {
+            setTimeout(() => {
+                statusDiv.innerHTML = '';
+            }, 5000);
+        }
+    }
+
+    // Allow sending message with Enter key
+    document.addEventListener('DOMContentLoaded', function() {
+        document.getElementById('messageInput').addEventListener('keypress', function(e) {
+            if (e.key === 'Enter' && !this.disabled) {
+                sendMessage();
+            }
+        });
+    });
+
+    // Disconnect on page unload
+    window.addEventListener('beforeunload', function() {
+        if (stompClient !== null) {
+            stompClient.disconnect();
+        }
+    });
 </script>
 </body>
 </html>
