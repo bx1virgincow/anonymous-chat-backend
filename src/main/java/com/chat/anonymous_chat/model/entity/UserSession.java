@@ -43,18 +43,15 @@ public class UserSession {
     private boolean isOnline = false;
 
     @PrePersist
-    protected  void onCreate(){
+    protected void onCreate() {
         createdAt = LocalDateTime.now();
         lastSeenAt = LocalDateTime.now();
+        fullShareable = displayName + "#" + shareCode;
     }
 
     @PreUpdate
-    protected void onUpdate(){
+    protected void onUpdate() {
         lastSeenAt = LocalDateTime.now();
-    }
-
-    // helper method to get full sharable code
-    public String getFullShareable(){
-        return displayName + "#" + shareCode;
+        fullShareable = displayName + "#" + shareCode;
     }
 }

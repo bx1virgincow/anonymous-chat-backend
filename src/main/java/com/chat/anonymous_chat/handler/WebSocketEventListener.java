@@ -58,6 +58,6 @@ public class WebSocketEventListener {
 
         log.info("WebSocket DISCONNECT: sessionId={}", sessionId);
 
-        userSessionService.disconnectUser(sessionId);
+        userSessionService.disconnectByWebsocketSession(sessionId);
     }
 }

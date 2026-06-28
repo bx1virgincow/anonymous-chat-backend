@@ -15,14 +15,14 @@ import java.util.UUID;
 @AllArgsConstructor
 public class Message {
     @Id
-    @GeneratedValue(strategy = GenerationType.UUID)
+    // Remove AUTO generation - allow manual setting
     private UUID id;
 
     @Column(nullable = false)
-    private String senderId; // internal user id
+    private String senderId;
 
     @Column(nullable = false)
-    private String receiverId; // internal user id
+    private String receiverId;
 
     @Column(nullable = false, columnDefinition = "TEXT")
     private String content;
@@ -37,13 +37,19 @@ public class Message {
     private boolean delivered = false;
 
     @Column(nullable = false)
-    private String chatId; // could be "user1_user2" format for grouping messages in conversation
+    private String chatId;
 
     @PrePersist
-    protected  void onCreate(){
+    protected void onCreate() {
         createdAt = LocalDateTime.now();
-        //set default expiration if not set
-        if(expiresAt == null){
+
+        // Only generate ID if not already set
+        if (id == null) {
+            id = UUID.randomUUID();
+        }
+
+        // Set default expiration if not set
+        if (expiresAt == null) {
             expiresAt = LocalDateTime.now().plusMinutes(1);
         }
     }

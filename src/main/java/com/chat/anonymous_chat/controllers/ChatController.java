@@ -10,10 +10,9 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.messaging.handler.annotation.MessageMapping;
 import org.springframework.messaging.handler.annotation.Payload;
 import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
-import org.springframework.messaging.simp.annotation.SendToUser;
+import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Controller;
 
-import java.util.HashMap;
 import java.util.Map;
 
 @Controller
@@ -23,140 +22,157 @@ public class ChatController {
 
     private final ChatService chatService;
     private final UserSessionService userSessionService;
+    private final SimpMessagingTemplate messagingTemplate;
 
-    /**
-     * Send a message
-     * Destination: /app/chat.send
-     */
+    /* =========================================================
+       SEND MESSAGE
+       ========================================================= */
+
     @MessageMapping("/chat.send")
-    @SendToUser("/queue/messages")
-    public Map<String, Object> sendMessage(
-            @Payload ChatMessageDTO chatMessage,
-            SimpMessageHeaderAccessor headerAccessor
+    public void sendMessage(
+            @Payload ChatMessageDTO message,
+            SimpMessageHeaderAccessor headers
     ) {
-        String sessionId = headerAccessor.getSessionId();
+        String sessionId = headers.getSessionId();
         String senderId = userSessionService.getUserIdBySessionId(sessionId);
 
-        log.info("sendMessage: sessionId={}, senderId={}", sessionId, senderId);
-
         if (senderId == null) {
-            return createErrorResponse("Session not found. Please reconnect.");
+            sendError(sessionId, "/queue/messages", "Session not found");
+            return;
         }
 
-        return chatService.processMessage(senderId, chatMessage);
+        Map<String, Object> result =
+                chatService.processMessage(senderId, message);
+
+        // Always echo back to sender (by userId)
+        messagingTemplate.convertAndSendToUser(
+                senderId,
+                "/queue/messages",
+                result
+        );
     }
 
-    /**
-     * Start a chat
-     * Destination: /app/chat.start
-     */
-    @MessageMapping("/chat.start")
-    @SendToUser("/queue/chats")
-    public Map<String, Object> startChat(
-            @Payload ChatRequestDTO request,
-            SimpMessageHeaderAccessor headerAccessor
-    ) {
-        String sessionId = headerAccessor.getSessionId();
-        String userId = userSessionService.getUserIdBySessionId(sessionId);
+    /* =========================================================
+       START CHAT
+       ========================================================= */
 
-        log.info("startChat: sessionId={}, userId={}, target={}",
-                sessionId, userId, request.getTargetShareCode());
+    @MessageMapping("/chat.start")
+    public void startChat(
+            @Payload ChatRequestDTO request,
+            SimpMessageHeaderAccessor headers
+    ) {
+        String sessionId = headers.getSessionId();
+        String userId = userSessionService.getUserIdBySessionId(sessionId);
 
         if (userId == null) {
-            return createErrorResponse("Session not found. Please reconnect.");
+            sendError(sessionId, "/queue/chats", "Session not found");
+            return;
         }
 
-        return chatService.startChat(userId, request.getTargetShareCode());
+        Map<String, Object> response =
+                chatService.startChat(userId, request.getTargetShareCode());
+
+        messagingTemplate.convertAndSendToUser(
+                userId,
+                "/queue/chats",
+                response
+        );
     }
 
-    /**
-     * Send typing indicator
-     * Destination: /app/chat.typing
-     */
+    /* =========================================================
+       TYPING INDICATOR
+       ========================================================= */
+
     @MessageMapping("/chat.typing")
-    public void sendTypingIndicator(
+    public void typing(
             @Payload Map<String, Object> payload,
-            SimpMessageHeaderAccessor headerAccessor
+            SimpMessageHeaderAccessor headers
     ) {
-        String sessionId = headerAccessor.getSessionId();
+        String sessionId = headers.getSessionId();
         String userId = userSessionService.getUserIdBySessionId(sessionId);
 
-        if (userId != null) {
-            String chatId = (String) payload.get("chatId");
-            Boolean isTyping = (Boolean) payload.get("isTyping");
+        if (userId == null) return;
 
-            chatService.sendTypingIndicator(userId, chatId, isTyping != null && isTyping);
-        }
+        String chatId = (String) payload.get("chatId");
+        Boolean isTyping = (Boolean) payload.get("isTyping");
+
+        chatService.sendTypingIndicator(
+                userId,
+                chatId,
+                isTyping != null && isTyping
+        );
     }
 
-    /**
-     * Send read receipt
-     * Destination: /app/chat.read
-     */
+    /* =========================================================
+       READ RECEIPT
+       ========================================================= */
+
     @MessageMapping("/chat.read")
-    public void sendReadReceipt(
+    public void read(
             @Payload Map<String, String> payload,
-            SimpMessageHeaderAccessor headerAccessor
+            SimpMessageHeaderAccessor headers
     ) {
-        String sessionId = headerAccessor.getSessionId();
+        String sessionId = headers.getSessionId();
         String userId = userSessionService.getUserIdBySessionId(sessionId);
 
-        if (userId != null) {
-            String messageId = payload.get("messageId");
-            chatService.sendReadReceipt(userId, messageId);
-        }
+        if (userId == null) return;
+
+        chatService.sendReadReceipt(
+                userId,
+                payload.get("messageId")
+        );
     }
 
-    /**
-     * Connect user session
-     * Destination: /app/user.connect
-     * This MUST be called after WebSocket connects to establish session mapping
-     */
+    /* =========================================================
+       CONNECT USER
+       ========================================================= */
+
     @MessageMapping("/user.connect")
-    @SendToUser("/queue/connection")
-    public Map<String, Object> connectUserSession(
+    public void connect(
             @Payload Map<String, String> payload,
-            SimpMessageHeaderAccessor headerAccessor
+            SimpMessageHeaderAccessor headers
     ) {
-        String sessionId = headerAccessor.getSessionId();
+        String sessionId = headers.getSessionId();
         String userId = payload.get("userId");
 
-        log.info("connectUserSession: sessionId={}, userId={}", sessionId, userId);
-
-        Map<String, Object> response = new HashMap<>();
-
-        if (userId == null || userId.isEmpty()) {
-            response.put("type", "ERROR");
-            response.put("message", "userId is required");
-            return response;
+        if (userId == null || userId.isBlank()) {
+            sendError(sessionId, "/queue/connection", "userId is required");
+            return;
         }
 
         try {
-            // Connect the user
-            UserIdentityDTO userIdentity = userSessionService.connectUser(sessionId, userId);
+            UserIdentityDTO identity =
+                    userSessionService.connectUser(sessionId, userId);
 
-            response.put("type", "CONNECTED");
-            response.put("userId", userIdentity.getUserId());
-            response.put("displayName", userIdentity.getDisplayName());
-            response.put("shareCode", userIdentity.getShareCode());
-            response.put("fullShareable", userIdentity.getFullShareable());
-            response.put("sessionId", sessionId);
+            messagingTemplate.convertAndSendToUser(
+                    userId,
+                    "/queue/connection",
+                    Map.of(
+                            "type", "CONNECTED",
+                            "userId", identity.getUserId(),
+                            "displayName", identity.getDisplayName(),
+                            "shareCode", identity.getShareCode(),
+                            "fullShareable", identity.getFullShareable()
+                    )
+            );
 
-            log.info("User session connected: {} -> {}", userId, sessionId);
-
-            return response;
         } catch (Exception e) {
-            log.error("Failed to connect user session", e);
-            response.put("type", "ERROR");
-            response.put("message", "Failed to connect: " + e.getMessage());
-            return response;
+            sendError(sessionId, "/queue/connection", e.getMessage());
         }
     }
 
-    private Map<String, Object> createErrorResponse(String error) {
-        Map<String, Object> response = new HashMap<>();
-        response.put("type", "ERROR");
-        response.put("message", error);
-        return response;
+    /* =========================================================
+       HELPERS
+       ========================================================= */
+
+    private void sendError(String sessionId, String destination, String message) {
+        messagingTemplate.convertAndSendToUser(
+                sessionId,
+                destination,
+                Map.of(
+                        "type", "ERROR",
+                        "message", message
+                )
+        );
     }
 }
