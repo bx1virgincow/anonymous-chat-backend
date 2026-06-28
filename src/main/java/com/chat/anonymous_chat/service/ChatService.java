@@ -13,6 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -71,7 +72,7 @@ public class ChatService {
         message.setReceiverId(receiverId);
         message.setChatId(chatId);
         message.setContent(content);
-        message.setExpiresAt(LocalDateTime.now().plusSeconds(60));
+        message.setExpiresAt(LocalDateTime.now().plusDays(7));
         message.setDelivered(false);
 
         Message saved = messageRepository.saveAndFlush(message);
@@ -88,11 +89,10 @@ public class ChatService {
             payload.put("chatId", chatId);
             payload.put("senderId", senderId);
             payload.put("senderName", senderOpt.get().getDisplayName());
+            payload.put("senderShareable", senderOpt.get().getFullShareable());
             payload.put("receiverId", receiverId);
             payload.put("content", content);
             payload.put("timestamp", saved.getCreatedAt().toString());
-            payload.put("expiresAt", saved.getExpiresAt().toString());
-            payload.put("expiresIn", 60L);
 
             try {
                 messagingTemplate.convertAndSendToUser(
@@ -257,10 +257,48 @@ public class ChatService {
     }
 
     /* =========================================================
+       PENDING MESSAGE DELIVERY
+       ========================================================= */
+
+    @Transactional
+    public void deliverPendingMessages(String userId) {
+        List<com.chat.anonymous_chat.model.entity.Message> pending =
+                messageRepository.findByReceiverIdAndDeliveredFalse(userId);
+
+        if (pending.isEmpty()) return;
+
+        log.info("Delivering {} pending messages to {}", pending.size(), userId);
+
+        for (com.chat.anonymous_chat.model.entity.Message msg : pending) {
+            Optional<com.chat.anonymous_chat.model.entity.UserSession> senderOpt =
+                    userSessionService.findByUserId(msg.getSenderId());
+
+            Map<String, Object> payload = new HashMap<>();
+            payload.put("type", "MESSAGE");
+            payload.put("messageId", msg.getId().toString());
+            payload.put("chatId", msg.getChatId());
+            payload.put("senderId", msg.getSenderId());
+            payload.put("senderName", senderOpt.map(s -> s.getDisplayName()).orElse("Unknown"));
+            payload.put("senderShareable", senderOpt.map(s -> s.getFullShareable()).orElse(""));
+            payload.put("receiverId", userId);
+            payload.put("content", msg.getContent());
+            payload.put("timestamp", msg.getCreatedAt().toString());
+
+            try {
+                messagingTemplate.convertAndSendToUser(userId, "/queue/messages", payload);
+                msg.setDelivered(true);
+                messageRepository.save(msg);
+            } catch (Exception e) {
+                log.error("Failed to deliver pending message {} to {}", msg.getId(), userId, e);
+            }
+        }
+    }
+
+    /* =========================================================
        CLEANUP
        ========================================================= */
 
-    @Scheduled(fixedRate = 60000)
+    @Scheduled(fixedRate = 86_400_000) // once per day
     @Transactional
     public void cleanupExpiredMessages() {
         int deleted = messageRepository

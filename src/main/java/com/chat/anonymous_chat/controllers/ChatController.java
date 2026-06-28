@@ -156,6 +156,9 @@ public class ChatController {
                     )
             );
 
+            // Push any messages that arrived while the user was offline
+            chatService.deliverPendingMessages(userId);
+
         } catch (Exception e) {
             sendError(sessionId, "/queue/connection", e.getMessage());
         }
